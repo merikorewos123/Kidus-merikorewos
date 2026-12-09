@@ -1796,14 +1796,20 @@ async function handler(request, env, ctx) {
     return new Response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://senbet.1surapro25.workers.dev/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url></urlset>', { headers: { "content-type": "application/xml; charset=utf-8" } });
   }
 
+  // Lightweight read-only migration status: do not run schema setup or KV migration here.
+  // Those operations can exceed the per-invocation Cloudflare subrequest budget.
+  if (path === "/api/public/tidb-migration" && method === "GET") {
+    try {
+      const st = await migrationState(env);
+      return json({ database: "TiDB Cloud", complete: st.complete, processedCount: st.processedCount });
+    } catch {
+      return json({ database: "TiDB Cloud", complete: false, processedCount: 0, status: "schema_not_ready" }, 503);
+    }
+  }
+
   await ensureSchema(env);
   try { await migrateKvBatch(env, 1000); } catch {}
   await ensureSeed(env);
-
-  if (path === "/api/public/tidb-migration" && method === "GET") {
-    const st = await migrationState(env);
-    return json({ database: "TiDB Cloud", complete: st.complete, processedCount: st.processedCount });
-  }
 
   if (path === "/api/files/download" && method === "GET") {
     const entityKind = url.searchParams.get("kind"), id = url.searchParams.get("id");
