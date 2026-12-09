@@ -1924,6 +1924,33 @@ async function handler(request, env, ctx) {
     return json({ token, user: safeUser(user) }, 201);
   }
 
+  // One-time, secret-gated recovery for the seeded administrator account.
+  if (path === "/api/public/admin-recovery" && method === "POST") {
+    const recoverySecret = String(env.ADMIN_RECOVERY_TOKEN || "").trim();
+    const suppliedSecret = String(body.recoveryToken || "").trim();
+    const newPassword = String(body.newPassword || "");
+    if (!recoverySecret || recoverySecret.length < 32) return err("Admin recovery is not configured.", 503);
+    if (!constantTimeHexEqual(recoverySecret, suppliedSecret)) return err("Invalid recovery authorization.", 401);
+    if (await kvGet(env, "security:admin-recovery-used")) return err("Admin recovery has already been used.", 409);
+    if (newPassword.length < 12 || new TextEncoder().encode(newPassword).length > MAX_PASSWORD_UTF8_BYTES) {
+      return err("New password must be at least 12 characters and no more than 512 bytes.", 400);
+    }
+    const users = await all(env, "users");
+    const admin = users.find((u) => String(u.username || "").toLowerCase() === "admin" && Number(u.id) === 1);
+    if (!admin || admin.role !== "head") return err("Seeded administrator account was not found.", 404);
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const peppered = Boolean(env.PASSWORD_PEPPER);
+    admin.passwordHash = await hashPassword(env, newPassword, salt, peppered);
+    admin.passwordSalt = Array.from(salt);
+    admin.peppered = peppered;
+    admin.mustChangePassword = true;
+    admin.tokenVersion = Number(admin.tokenVersion || 1) + 1;
+    delete admin.password;
+    await put(env, "users", admin);
+    await kvPut(env, "security:admin-recovery-used", "1");
+    return json({ ok: true, message: "Admin password reset. Sign in and change it immediately." });
+  }
+
   if (path === "/api/auth/login" && method === "POST") {
     if (!body.username || !body.password) return err("እባክዎ የመግቢያ ስም እና የይለፍ ቃል ያስገቡ።");
     const ident = String(body.username).trim().toLowerCase();
