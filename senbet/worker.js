@@ -1807,9 +1807,9 @@ async function handler(request, env, ctx) {
     }
   }
 
-  await ensureSchema(env);
-  try { await migrateKvBatch(env, 1000); } catch {}
-  await ensureSeed(env);
+  // Keep ordinary HTTP requests (especially authentication) lightweight.
+  // Schema setup, one-time seeding, and KV migration run in the scheduled maintenance
+  // invocation instead of consuming the per-request subrequest budget.
 
   if (path === "/api/files/download" && method === "GET") {
     const entityKind = url.searchParams.get("kind"), id = url.searchParams.get("id");
@@ -2809,6 +2809,7 @@ async function handler(request, env, ctx) {
 export async function scheduled(event, env, ctx) {
   ctx.waitUntil((async () => {
     await ensureSchema(env);
+    await ensureSeed(env);
     try { await migrateKvBatch(env, 1000); } catch {}
     await cleanupExpiredFiles(env);
     // Refresh TiDB shard usage & Drive quotas in background
