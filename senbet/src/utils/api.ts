@@ -1,4 +1,5 @@
 import type { SystemSettings } from '../types';
+import { prepareUploadParts, isMediaFile, MAX_PART_BYTES } from './fileSplitter';
 
 const TOKEN_KEY = 'senbet_auth_token';
 
@@ -515,7 +516,7 @@ export async function uploadFileToStorage(
     onProgress?.(95, file.size, file.size, 'ሙሉ ፋይሉን በGoogle Drive ላይ በማጠናቀቅ ላይ...');
     await apiFetch('/api/files/finalize', {
       method: 'POST',
-      body: JSON.stringify({ uploadId, deptId: options?.deptId || undefined, storageMode: options?.storageMode || 'both' }),
+      body: JSON.stringify({ uploadId, deptId: options?.deptId || undefined, storageMode: options?.storageMode || 'both', skipTelegram: Boolean(options?.skipTelegram), telegramSegmented: Boolean(options?.telegramSegmented) }),
     });
     onProgress?.(100, file.size, file.size, 'ፋይሉ ወደ Google Drive ተጭኗል።');
   }
@@ -603,6 +604,126 @@ export async function uploadPartsToStorage<T extends { file: File }>(
 
   await Promise.all(workers);
   return results;
+}
+
+export interface SplitAwareUploadResult extends StoredFileUploadResult {
+  telegramPartCount: number;
+  splitWarning?: string;
+}
+
+/**
+ * Keep the exact original in Google Drive. For supported large PDFs and media,
+ * create valid client-side page/time segments and send only those segments to Telegram.
+ * Unsupported formats remain Drive-only rather than being byte-sliced.
+ */
+export async function uploadOriginalAndTelegramSegments(
+  file: File,
+  onProgress?: (percent: number, loadedBytes?: number, totalBytes?: number, status?: string) => void,
+  options?: UploadStorageOptions
+): Promise<SplitAwareUploadResult> {
+  if (file.size <= MAX_PART_BYTES) {
+    const stored = await uploadFileToStorage(file, onProgress, options);
+    return { ...stored, telegramPartCount: 0 };
+  }
+
+  const extension = file.name.toLowerCase().split('.').pop() || '';
+  const splitSupported = extension === 'pdf' || isMediaFile(file);
+  const cfg = await getUploadConfig();
+  if (!splitSupported || !cfg.telegramEnabled) {
+    const stored = await uploadFileToStorage(file, onProgress, {
+      ...options,
+      skipTelegram: true,
+      telegramSegmented: true,
+    });
+    return {
+      ...stored,
+      telegramPartCount: 0,
+      splitWarning: !splitSupported
+        ? 'Original saved in Google Drive. This large format is not currently split safely, so Telegram mirroring was skipped.'
+        : 'Original saved in Google Drive. Telegram storage is not configured, so no Telegram parts were created.',
+    };
+  }
+
+  let prepared;
+  try {
+    prepared = await prepareUploadParts(file, (status, percent) => {
+      onProgress?.(
+        Math.min(25, Math.round(percent * 0.25)),
+        Math.round(file.size * percent / 100),
+        file.size,
+        status
+      );
+    });
+  } catch (error) {
+    const stored = await uploadFileToStorage(file, onProgress, {
+      ...options,
+      skipTelegram: true,
+      telegramSegmented: true,
+    });
+    return {
+      ...stored,
+      telegramPartCount: 0,
+      splitWarning: `Original saved in Google Drive, but safe splitting was not possible: ${String((error as Error)?.message || error)}`,
+    };
+  }
+
+  if (!prepared.isSplit || prepared.parts.length < 2 || prepared.parts.length > 64) {
+    const stored = await uploadFileToStorage(file, onProgress, {
+      ...options,
+      skipTelegram: true,
+      telegramSegmented: true,
+    });
+    return {
+      ...stored,
+      telegramPartCount: 0,
+      splitWarning: 'Original saved in Google Drive. No valid set of Telegram-sized segments could be produced.',
+    };
+  }
+
+  // Register the original in Drive first; Telegram is strictly secondary.
+  const stored = await uploadFileToStorage(file, onProgress, {
+    ...options,
+    skipTelegram: true,
+    telegramSegmented: true,
+  });
+
+  let uploadedParts = 0;
+  for (let index = 0; index < prepared.parts.length; index += 1) {
+    const part = prepared.parts[index];
+    if (part.file.size <= 0 || part.file.size > MAX_PART_BYTES) {
+      return {
+        ...stored,
+        telegramPartCount: uploadedParts,
+        splitWarning: 'Original saved in Google Drive. A generated segment exceeded the safe Telegram size, so Telegram splitting stopped.',
+      };
+    }
+
+    const form = new FormData();
+    form.append('uploadId', stored.uploadId);
+    form.append('partIndex', String(index));
+    form.append('totalParts', String(prepared.parts.length));
+    form.append('partFilename', part.partFilename);
+    form.append('partLabel', part.partLabel || part.partFilename);
+    form.append('mimeType', part.file.type || 'application/octet-stream');
+    form.append('file', part.file, part.partFilename);
+
+    try {
+      await uploadFormDataWithProgress('/api/files/upload-telegram-part', form, () => {
+        const pct = 25 + Math.round(((index + 1) / prepared.parts.length) * 75);
+        onProgress?.(pct, Math.round(file.size * pct / 100), file.size, `Telegram ክፍል ${index + 1}/${prepared.parts.length} በመላክ ላይ...`);
+      });
+      uploadedParts += 1;
+    } catch (error) {
+      return {
+        ...stored,
+        telegramPartCount: uploadedParts,
+        splitWarning: `Original saved in Google Drive. Telegram stopped after ${uploadedParts} of ${prepared.parts.length} parts: ${String((error as Error)?.message || error)}`,
+      };
+    }
+  }
+
+  onProgress?.(100, file.size, file.size, `Original saved in Drive; ${uploadedParts} valid Telegram segments uploaded.`);
+  return { ...stored, telegramPartCount: uploadedParts };
 }
 
 export interface HybridVideoUploadProgress {
