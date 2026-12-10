@@ -15,7 +15,7 @@
  *   https://www.googleapis.com/auth/script.external_request
  *   https://www.googleapis.com/auth/script.send_mail
  */
-const UPLOAD_FOLDER_ID = '1aKs4RBZXbibeaVinx-0zMkCXaM8o5zqb';
+const UPLOAD_FOLDER_ID = '1tQJ2XyHdpOTmMJDqKEteH8L4ls9OesAo';
 const EXPIRATION_DAYS = 21;
 const SAFETY_BUFFER_BYTES = 250 * 1024 * 1024;
 const HMAC_MAX_SKEW_MS = 180 * 1000;
