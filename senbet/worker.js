@@ -2027,7 +2027,7 @@ async function handler(request, env, ctx) {
     }
     await recordAuditLog(env, user, "AUTH_OTP_REQUEST", "user", user.id, `OTP sent via ${delivery.provider}`, traceId);
     const maskedEmail = user.email.replace(/^(.{2})(.*)(@.*)$/, (_, a, b, c) => `${a}${"*".repeat(Math.min(6, b.length))}${c}`);
-    return json({ ok: true, maskedEmail, expiresInMinutes: 10, message: `ባለ 6-አሃዝ የማረጋገጫ ኮድ (OTP) ወደ ${maskedEmail} ተልኳል።` });
+    return json({ ok: true, maskedEmail, expiresInMinutes: 10, message: `ባለ 6-አሃዝ የማረጋገጫ ኮድ (OTP) ወደ ${maskedEmail} ተልኳል። ኢሜይሉ ካልታየ Spam/Junk folder ይፈትሹ።` });
   }
 
   if (path === "/api/auth/verify-otp-reset" && method === "POST") {
