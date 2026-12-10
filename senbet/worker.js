@@ -1935,9 +1935,19 @@ async function handler(request, env, ctx) {
     if (newPassword.length < 12 || new TextEncoder().encode(newPassword).length > MAX_PASSWORD_UTF8_BYTES) {
       return err("New password must be at least 12 characters and no more than 512 bytes.", 400);
     }
+    // Search the primary TiDB records first, then legacy KV records as a recovery fallback.
+    // Migration may be marked complete even when an older administrator record was never copied.
     const users = await all(env, "users");
-    const admin = users.find((u) => String(u.username || "").toLowerCase() === "admin" && Number(u.id) === 1);
-    if (!admin || admin.role !== "head") return err("Seeded administrator account was not found.", 404);
+    if (env.SENBET_DB) {
+      const legacyUsers = await listKvTable(env, "users");
+      const byId = new Map(users.map((u) => [String(u.id), u]));
+      for (const u of legacyUsers) if (u && u.id != null && !byId.has(String(u.id))) byId.set(String(u.id), u);
+      users.splice(0, users.length, ...byId.values());
+    }
+    const headUsers = users.filter((u) => u && String(u.role || "").toLowerCase() === "head");
+    const admin = headUsers.find((u) => String(u.username || "").toLowerCase() === "admin")
+      || headUsers.find((u) => Number(u.id) === 1);
+    if (!admin) return err("No administrator account with the head role was found in TiDB or legacy KV. No account was changed.", 404);
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const peppered = Boolean(env.PASSWORD_PEPPER);
     admin.passwordHash = await hashPassword(env, newPassword, salt, peppered);
