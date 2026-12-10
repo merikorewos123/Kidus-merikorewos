@@ -367,10 +367,10 @@ function relayDriveFileToTelegram(payload) {
     return { ok: false, error: 'fileId, botToken, and chatId are required for Telegram relay.' };
   }
   // Telegram bot tokens have the form numeric-id:secret. Validate before building the URL.
-  if (!/^\\d{5,}:[A-Za-z0-9_-]{20,}$/.test(botToken)) {
+  if (!/^\d{5,}:[A-Za-z0-9_-]{20,}$/.test(botToken)) {
     return { ok: false, error: 'Telegram bot token format is invalid.' };
   }
-  if (chatId.length > 128 || /[\\r\\n\\0]/.test(chatId)) {
+  if (chatId.length > 128 || /[\r\n\0]/.test(chatId)) {
     return { ok: false, error: 'Telegram chat ID is invalid.' };
   }
 
