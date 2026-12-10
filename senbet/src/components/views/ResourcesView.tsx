@@ -12,7 +12,7 @@ import {
   Video,
 } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
-import { apiFetch, getEntityDownloadUrl, uploadFileToStorage, validateUploadFile } from '../../utils/api';
+import { apiFetch, getEntityDownloadUrl, uploadOriginalAndTelegramSegments, validateUploadFile } from '../../utils/api';
 import {
   DIVISIONS,
   getDivisionLabel,
@@ -131,7 +131,7 @@ export function ResourcesView({ currentUser }: ResourcesViewProps) {
     setUploadStatus('ሙሉ ፋይሉን ወደ Google Drive እና Telegram በመጫን ላይ...');
 
     try {
-      const uploadedFile = await uploadFileToStorage(
+      const { splitWarning, ...uploadedFile } = await uploadOriginalAndTelegramSegments(
         file,
         (percent, loaded, total, status) => {
           setUploadedBytes(loaded ?? Math.round((percent / 100) * file.size));
@@ -172,6 +172,7 @@ export function ResourcesView({ currentUser }: ResourcesViewProps) {
       } else {
         await loadResources();
       }
+      if (splitWarning) setError(splitWarning);
       setTitle('');
       setDescription('');
       setFile(null);
