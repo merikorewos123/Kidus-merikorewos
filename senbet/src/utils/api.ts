@@ -354,7 +354,7 @@ function uploadRawBinaryPutWithProgress(
 export interface UploadStorageOptions {
   deptId?: string | null;
   grade?: string | number | null;
-  storageMode?: 'both' | 'gdrive_temp' | 'telegram';
+  storageMode?: 'both' | 'gdrive_temp' | 'gdrive_perm' | 'telegram';
   skipTelegram?: boolean;
   telegramSegmented?: boolean;
 }
@@ -622,7 +622,7 @@ export async function uploadOriginalAndTelegramSegments(
   options?: UploadStorageOptions
 ): Promise<SplitAwareUploadResult> {
   if (file.size <= MAX_PART_BYTES) {
-    const stored = await uploadFileToStorage(file, onProgress, options);
+    const stored = await uploadFileToStorage(file, onProgress, { ...options, storageMode: 'gdrive_perm' });
     return { ...stored, telegramPartCount: 0 };
   }
 
@@ -632,6 +632,7 @@ export async function uploadOriginalAndTelegramSegments(
   if (!splitSupported || !cfg.telegramEnabled) {
     const stored = await uploadFileToStorage(file, onProgress, {
       ...options,
+      storageMode: 'gdrive_perm',
       skipTelegram: true,
       telegramSegmented: true,
     });
