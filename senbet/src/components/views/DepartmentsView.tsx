@@ -318,11 +318,15 @@ export function DepartmentsView({ currentUser }: DepartmentsViewProps) {
     setSubmittingRep(true);
     setRepUploadProgress(null);
     try {
-      const uploadedFile = repPdf
-        ? await uploadFileToStorage(repPdf, setRepUploadProgress, {
+      const reportUpload = repPdf
+        ? await uploadOriginalAndTelegramSegments(repPdf, setRepUploadProgress, {
             deptId: currentUser.department || undefined,
             storageMode: 'both',
           })
+        : null;
+      const splitWarning = reportUpload?.splitWarning;
+      const uploadedFile = reportUpload
+        ? (({ splitWarning: _warning, telegramPartCount: _count, ...record }) => record)(reportUpload)
         : null;
       const res = await apiFetch<{ report?: DepartmentReport }>('/api/reports', {
         method: 'POST',
@@ -342,7 +346,7 @@ export function DepartmentsView({ currentUser }: DepartmentsViewProps) {
       setRepTitle('');
       setRepContent('');
       setRepPdf(null);
-      setStatusMsg('ሪፖርቱ ለሰንበት ትምህርት ቤቱ አስተዳደር ተልኳል።');
+      setStatusMsg(splitWarning || 'ሪፖርቱ ለሰንበት ትምህርት ቤቱ አስተዳደር ተልኳል።');
     } catch (err: any) {
       setErrorMsg(err.message);
     } finally {
