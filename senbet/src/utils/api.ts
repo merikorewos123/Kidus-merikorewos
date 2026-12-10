@@ -658,6 +658,7 @@ export async function uploadOriginalAndTelegramSegments(
   } catch (error) {
     const stored = await uploadFileToStorage(file, onProgress, {
       ...options,
+      storageMode: 'gdrive_perm',
       skipTelegram: true,
       telegramSegmented: true,
     });
@@ -671,6 +672,7 @@ export async function uploadOriginalAndTelegramSegments(
   if (!prepared.isSplit || prepared.parts.length < 2 || prepared.parts.length > 64) {
     const stored = await uploadFileToStorage(file, onProgress, {
       ...options,
+      storageMode: 'gdrive_perm',
       skipTelegram: true,
       telegramSegmented: true,
     });
@@ -684,6 +686,7 @@ export async function uploadOriginalAndTelegramSegments(
   // Register the original in Drive first; Telegram is strictly secondary.
   const stored = await uploadFileToStorage(file, onProgress, {
     ...options,
+    storageMode: 'gdrive_perm',
     skipTelegram: true,
     telegramSegmented: true,
   });
