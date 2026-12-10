@@ -518,43 +518,18 @@ async function refreshDriveQuota(env, driveCfg) {
   return { driveId: driveCfg.driveId, limitBytes, usageBytes, availableBytes, mailRemainingQuota: mailRemaining };
 }
 
+// Upload routing is intentionally configuration-only. Do not scan every Drive,
+ // refresh quotas, or reserve capacity inside an upload request: each TiDB query and
+ // Apps Script call consumes the Workers Free subrequest budget. The scheduled
+ // maintenance task refreshes quota telemetry separately. Prefer an existing group
+ // affinity, otherwise use the first configured Drive.
 async function selectDriveForUpload(env, fileSize, preferredDriveId = null) {
   const configs = parseDriveConfigs(env);
   if (!configs.length) return { error: "የGoogle Drive ማገናኛ አልተዋቀረም።", status: 503 };
-  await syncDriveAccountsRegistry(env);
-  const rows = await sql(env, "SELECT * FROM senbet_drive_accounts ORDER BY drive_id ASC");
-  const nowMs = Date.now();
-  const byId = new Map(rows.map((r) => [String(r.drive_id), r]));
-
-  // Refresh stale quotas (> 5 min) sequentially
-  for (const cfg of configs) {
-    const row = byId.get(cfg.driveId);
-    if (!row || nowMs - Number(row.updated_at || 0) > 300_000) {
-      try {
-        const q = await refreshDriveQuota(env, cfg);
-        byId.set(cfg.driveId, { ...(row || {}), drive_id: cfg.driveId, available_bytes: q.availableBytes, pending_reserved_bytes: row?.pending_reserved_bytes || 0, pending_reserved_until: row?.pending_reserved_until || 0 });
-      } catch {}
-    }
-  }
-
-  // Ordered candidates: Group Affinity (preferredDriveId first), then Smart First-Fit (D1..D4)
-  const ordered = preferredDriveId && configs.some((c) => c.driveId === preferredDriveId)
-    ? [configs.find((c) => c.driveId === preferredDriveId), ...configs.filter((c) => c.driveId !== preferredDriveId)]
-    : configs;
-
-  for (const cfg of ordered) {
-    const row = byId.get(cfg.driveId);
-    const activeReserved = row && Number(row.pending_reserved_until || 0) > nowMs ? Number(row.pending_reserved_bytes || 0) : 0;
-    const freeBytes = row ? Math.max(0, Number(row.available_bytes || 0) - activeReserved) : 15 * 1024 * 1024 * 1024;
-    if (freeBytes >= fileSize) {
-      // Reserve 15 min lock for concurrency collision prevention
-      await sql(env, "UPDATE senbet_drive_accounts SET pending_reserved_bytes = ?, pending_reserved_until = ? WHERE drive_id = ?", [
-        activeReserved + fileSize, nowMs + RESERVATION_LOCK_MS, cfg.driveId
-      ]);
-      return { drive: cfg };
-    }
-  }
-  return { drive: configs[0] };
+  const selected = preferredDriveId
+    ? configs.find((cfg) => cfg.driveId === preferredDriveId)
+    : null;
+  return { drive: selected || configs[0] };
 }
 
 function getDriveConfigForId(env, driveId) {
@@ -1485,10 +1460,8 @@ async function registerDriveUpload(env, actor, body, ctx) {
     finalized: true, finalizedAt: Date.now(), createdAt: existingStage?.createdAt || Date.now()
   }), { expirationTtl: 86400 });
 
-  const hasTg = Boolean(String(env.TELEGRAM_BOT_TOKEN || "").trim() && String(env.TELEGRAM_STORAGE_CHAT_ID || "").trim());
-  if (hasTg && storageMode !== "gdrive_temp" && ctx?.waitUntil && !body.telegramSegmented) {
-    ctx.waitUntil(mirrorDriveToTelegramChunked(env, uploadId, googleDriveFileId, driveId, originalName, mimeType));
-  }
+  // Telegram relay is triggered by a separate browser request so it receives
+  // a fresh Workers subrequest budget after Drive registration has completed.
   return json({ ok: true, uploadId, originalFileName: originalName, mimeType, fileSize, totalChunks: 1, fileId: uploadId + ":0", driveId, googleDriveFileId, telegramFileId: null }, 201);
 }
 
@@ -1627,10 +1600,8 @@ async function finalizeUpload(env, actor, uploadId, body, ctx) {
   stage.finalizedAt = Date.now();
   await kvPut(env, key, JSON.stringify(stage), { expirationTtl: 86400 });
 
-  const hasTg = Boolean(String(env.TELEGRAM_BOT_TOKEN || "").trim() && String(env.TELEGRAM_STORAGE_CHAT_ID || "").trim());
-  if (hasTg && stage.storageMode !== "gdrive_temp" && !stage.telegramSegmented && ctx?.waitUntil) {
-    ctx.waitUntil(mirrorDriveToTelegramChunked(env, stage.uploadId, driveFileId, driveId, stage.originalName, stage.mimeType));
-  }
+  // Do not relay from this invocation. The browser calls /api/files/relay
+  // after Drive upload/finalization, isolating Telegram from Drive subrequests.
   return json({ uploadId: stage.uploadId, originalFileName: stage.originalName, mimeType: stage.mimeType, fileSize: stage.fileSize, totalChunks: stage.totalChunks, driveId, googleDriveFileId: driveFileId });
 }
 
@@ -2286,6 +2257,52 @@ async function handler(request, env, ctx) {
   if (path === "/api/files/register-drive-upload" && method === "POST") {
     if (!UPLOADER_ROLES.includes(actor.role)) return err("ፈቃድ የለዎትም።", 403);
     return registerDriveUpload(env, actor, body, ctx);
+  }
+  if (path === "/api/files/relay" && method === "POST") {
+    if (!UPLOADER_ROLES.includes(actor.role)) return err("ፈቃድ የለዎትም።", 403);
+    const uploadId = String(body.uploadId || "").trim();
+    if (!/^[A-Za-z0-9_-]{16,80}$/.test(uploadId)) return err("የመጫኛ መለያ ትክክል አይደለም።", 400);
+    const stageKey = "upload:" + uploadId;
+    const stage = parsePayload(await kvGet(env, stageKey));
+    if (!stage || stage.userId !== actor.id) return err("የመጫኛ መለያ አልተገኘም።", 404);
+    if (!stage.googleDriveFileId || !stage.driveId) return err("Google Drive ፋይሉ ገና አልተመዘገበም።", 409);
+    if (Number(stage.fileSize || 0) > TELEGRAM_MAX_FILE_BYTES) {
+      stage.storageMode = "gdrive_perm";
+      stage.telegramStatus = "skipped_size_limit";
+      await kvPut(env, stageKey, JSON.stringify(stage), { expirationTtl: 86400 });
+      return json({ ok: true, skipped: true, reason: "Telegram relay is limited to files no larger than 20 MiB; the Google Drive original is preserved." });
+    }
+    if (stage.telegramSegmented || stage.storageMode === "gdrive_temp" || body.skipTelegram) {
+      return json({ ok: true, skipped: true });
+    }
+    const token = String(env.TELEGRAM_BOT_TOKEN || "").trim();
+    const chatId = String(env.TELEGRAM_STORAGE_CHAT_ID || "").trim();
+    if (!token || !chatId) return err("Telegram storage is not configured; Google Drive original is preserved.", 503);
+    const driveCfg = getDriveConfigForId(env, stage.driveId);
+    if (!driveCfg) return err("Google Drive configuration is missing; original remains in Drive.", 503);
+    try {
+      // Exactly one Worker-to-GAS fetch performs the Drive download + Telegram send.
+      const relay = await callDriveScript(env, driveCfg, {
+        action: "relayToTelegram",
+        fileId: stage.googleDriveFileId,
+        botToken: token,
+        chatId,
+        fileName: stage.originalName
+      });
+      if (!relay?.ok || !relay.telegramFileId) throw new Error(relay?.error || "Telegram did not return a file ID.");
+      stage.telegramParts = [{ partIndex: 0, partLabel: stage.originalName, partFilename: stage.originalName, telegramFileId: relay.telegramFileId }];
+      stage.telegramPartCount = 1;
+      stage.telegramFileIds = [relay.telegramFileId];
+      stage.telegramStatus = "sent";
+      await kvPut(env, stageKey, JSON.stringify(stage), { expirationTtl: 86400 });
+      return json({ ok: true, telegramFileId: relay.telegramFileId });
+    } catch (error) {
+      stage.storageMode = "gdrive_perm";
+      stage.telegramStatus = "failed_drive_preserved";
+      stage.telegramStatusMessage = String(error?.message || error).slice(0, 500);
+      await kvPut(env, stageKey, JSON.stringify(stage), { expirationTtl: 86400 });
+      return json({ ok: false, drivePreserved: true, warning: "Google Drive upload succeeded, but Telegram relay failed.", error: stage.telegramStatusMessage }, 502);
+    }
   }
   if (path === "/api/files/upload-telegram-part" && method === "POST") {
     if (!UPLOADER_ROLES.includes(actor.role)) return err("ፈቃድ የለዎትም።", 403);
