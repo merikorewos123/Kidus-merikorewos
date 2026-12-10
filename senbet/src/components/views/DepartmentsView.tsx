@@ -245,7 +245,7 @@ export function DepartmentsView({ currentUser }: DepartmentsViewProps) {
     setMatUploadProgress(0);
     setMatUploadStatus('ፋይሉን ወደ Google Drive እና Telegram በመጫን ላይ...');
     try {
-      const { splitWarning, ...uploadedFile } = await uploadOriginalAndTelegramSegments(
+      const { splitWarning, telegramPartCount: _telegramPartCount, ...uploadedFile } = await uploadOriginalAndTelegramSegments(
         matFile,
         (percent, _loaded, _total, status) => {
           setMatUploadProgress(Math.min(96, percent));
