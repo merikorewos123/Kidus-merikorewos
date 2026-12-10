@@ -670,7 +670,7 @@ export async function uploadOriginalAndTelegramSegments(
     };
   }
 
-  if (!prepared.isSplit || prepared.parts.length < 2 || prepared.parts.length > 64) {
+  if (prepared.parts.length < 1 || prepared.parts.length > 64) {
     const stored = await uploadFileToStorage(file, onProgress, {
       ...options,
       storageMode: 'gdrive_perm',
