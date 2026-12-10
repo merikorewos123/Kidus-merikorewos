@@ -131,7 +131,7 @@ export function ResourcesView({ currentUser }: ResourcesViewProps) {
     setUploadStatus('ሙሉ ፋይሉን ወደ Google Drive እና Telegram በመጫን ላይ...');
 
     try {
-      const { splitWarning, ...uploadedFile } = await uploadOriginalAndTelegramSegments(
+      const { splitWarning, telegramPartCount: _telegramPartCount, ...uploadedFile } = await uploadOriginalAndTelegramSegments(
         file,
         (percent, loaded, total, status) => {
           setUploadedBytes(loaded ?? Math.round((percent / 100) * file.size));
