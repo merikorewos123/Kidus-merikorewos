@@ -367,8 +367,10 @@ function relayDriveFileToTelegram(payload) {
     return { ok: false, error: 'Drive file is trashed.' };
   }
   var size = Number(file.getSize() || 0);
-  if (size > 50 * 1024 * 1024) {
-    return { ok: false, error: 'File exceeds Apps Script 50 MB relay limit.' };
+  // Telegram Bot API getFile download limit: keep the relay at or below 20 MiB.
+  // Check the actual Drive file size here as well as in the Worker.
+  if (size > 20 * 1024 * 1024) {
+    return { ok: false, error: 'File exceeds Telegram 20 MiB relay limit; original remains in Google Drive.' };
   }
   var blob = file.getBlob().setName(partName);
   var endpoint = 'https://api.telegram.org/bot' + encodeURIComponent(botToken) + '/sendDocument';
