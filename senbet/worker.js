@@ -937,10 +937,11 @@ async function sendOtpEmail(env, { to, fullName, otpCode, traceId, useResend = f
       if (res.ok) return { ok: true, provider: "resend" };
       const errText = await res.text().catch(() => "");
       await logHealthEvent(env, { traceId, stage: "EMAIL_OTP", targetNode: "Resend API", message: "Resend OTP email delivery failed", details: errText, statusCode: res.status });
-      return { ok: false, error: "የAdmin OTP በResend መላክ አልተሳካም። Resend API እና Sender Domain ያረጋግጡ።" };
+      // Continue to the MailApp fallback below. Without a verified sender domain, Resend's
+      // onboarding@resend.dev sender is restricted to the Resend account owner's inbox.
     } catch (e) {
       await logHealthEvent(env, { traceId, stage: "EMAIL_OTP", targetNode: "Resend API", message: String(e?.message || e), statusCode: 502 });
-      return { ok: false, error: "የAdmin OTP በResend መላክ አልተሳካም።" };
+      // Continue to the MailApp fallback below if Resend is unavailable.
     }
   }
 
