@@ -16,7 +16,7 @@ import {
   Video,
 } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
-import { apiFetch, getEntityDownloadUrl, uploadOriginalAndTelegramSegments, uploadFileToStorage, validateUploadFile, type FileEntityKind } from '../../utils/api';
+import { apiFetch, getEntityDownloadUrl, uploadOriginalAndTelegramSegments, validateUploadFile, type FileEntityKind } from '../../utils/api';
 import {
   DEFAULT_DEPARTMENTS,
   formatEthiopianDate,
