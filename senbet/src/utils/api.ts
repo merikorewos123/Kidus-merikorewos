@@ -429,6 +429,28 @@ async function tryDirectDriveUpload(
   }
 }
 
+async function triggerTelegramRelay(uploadId: string, file: File, options?: UploadStorageOptions): Promise<void> {
+  if (
+    file.size > TELEGRAM_POLICY_MAX_BYTES ||
+    options?.skipTelegram ||
+    options?.telegramSegmented ||
+    options?.storageMode === 'gdrive_temp'
+  ) return;
+
+  try {
+    const result = await apiFetch<{ ok?: boolean; warning?: string }>('/api/files/relay', {
+      method: 'POST',
+      body: JSON.stringify({ uploadId }),
+    });
+    if (result?.warning) {
+      console.warn('[SENBET] Drive upload succeeded; Telegram relay warning:', result.warning);
+    }
+  } catch (error) {
+    // Telegram is secondary storage. Never turn a successful Drive upload into a failed upload.
+    console.warn('[SENBET] Drive upload succeeded; Telegram relay failed:', error);
+  }
+}
+
 export async function uploadFileToStorage(
   file: File,
   onProgress?: (percent: number, loadedBytes?: number, totalBytes?: number, status?: string) => void,
@@ -447,6 +469,7 @@ export async function uploadFileToStorage(
 
   const uploadedDirectly = await tryDirectDriveUpload(file, uploadId, mimeType, onProgress, options);
   if (uploadedDirectly) {
+    await triggerTelegramRelay(uploadId, file, options);
     onProgress?.(100, file.size, file.size, 'ፋይሉ ወደ Google Drive ተጭኗል።');
     return { uploadId, originalFileName: file.name, mimeType };
   }
@@ -467,6 +490,7 @@ export async function uploadFileToStorage(
     await uploadFormDataWithProgress('/api/files/upload', form, (loaded, total) => {
       onProgress?.(Math.min(95, Math.round((loaded / total) * 95)), loaded, file.size, 'ሙሉ ፋይሉን ወደ Google Drive በመጫን ላይ...');
     });
+    await triggerTelegramRelay(uploadId, file, options);
     onProgress?.(100, file.size, file.size, 'ፋይሉ ወደ Google Drive ተጭኗል።');
   } else {
     let completedBytes = 0;
@@ -519,6 +543,7 @@ export async function uploadFileToStorage(
       method: 'POST',
       body: JSON.stringify({ uploadId, deptId: options?.deptId || undefined, storageMode: options?.storageMode || 'both', skipTelegram: Boolean(options?.skipTelegram), telegramSegmented: Boolean(options?.telegramSegmented) }),
     });
+    await triggerTelegramRelay(uploadId, file, options);
     onProgress?.(100, file.size, file.size, 'ፋይሉ ወደ Google Drive ተጭኗል።');
   }
 
