@@ -1126,9 +1126,16 @@ async function mirrorDriveToTelegramChunked(env, uploadId, googleDriveFileId, dr
     // Always inspect the already-Drive-stored original before attempting Telegram.
     // Workers Free does not run FFmpeg/LibreOffice; never create misleading byte-split
     // "parts" for documents or media because those fragments are not independently usable.
-    const bytes = await driveChunkBytes(env, googleDriveFileId, isPdfMimeOrName(fileName, mimeType), driveId);
+    const stageRaw = await kvGet(env, "upload:" + uploadId);
+    const uploadStage = parsePayload(stageRaw);
+    const knownSize = Number(uploadStage?.fileSize || 0);
+    // The upload pipeline records the original byte length before Drive mirroring.
+    // Use it to avoid downloading oversized files into Workers Free memory.
+    const bytes = knownSize > TELEGRAM_MAX_FILE_BYTES
+      ? null
+      : await driveChunkBytes(env, googleDriveFileId, isPdfMimeOrName(fileName, mimeType), driveId);
     const safe = preserveFileName(fileName);
-    if (bytes.byteLength > TELEGRAM_MAX_FILE_BYTES) {
+    if (knownSize > TELEGRAM_MAX_FILE_BYTES || (bytes && bytes.byteLength > TELEGRAM_MAX_FILE_BYTES)) {
       const extension = String(fileName || "").split(".").pop().toLowerCase();
       const image = /^(png|jpe?g|gif|webp|svg|bmp|tiff?)$/.test(extension) || String(mimeType || "").startsWith("image/");
       const reason = image
