@@ -31,7 +31,7 @@ declare global {
   }
 }
 
-const OFFICE_VIEWER_SCRIPT = 'https://unpkg.com/@p10node/office-engine/dist/office-engine.embed.js';
+const OFFICE_VIEWER_SCRIPT = 'https://unpkg.com/@p10node/office-engine@0.21.0/dist/office-engine.embed.js';
 let officeViewerScriptPromise: Promise<void> | null = null;
 
 function loadOfficeViewer(): Promise<void> {
@@ -70,6 +70,8 @@ function isImageFileName(name: string): boolean {
 function isOfficeFileName(name: string): boolean {
   return ['docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'odt', 'ods', 'odp', 'rtf', 'csv', 'txt', 'md'].includes(getExtension(name));
 }
+
+const OfficeViewerElement: any = 'office-viewer';
 
 function OfficeDocumentPreview({ src, fileName, title }: { src: string; fileName: string; title: string }) {
   const [objectUrl, setObjectUrl] = useState('');
@@ -125,8 +127,10 @@ function OfficeDocumentPreview({ src, fileName, title }: { src: string; fileName
 
   return (
     <div className="overflow-hidden rounded-2xl border border-white/20 bg-white">
-      <office-viewer
+      <OfficeViewerElement
         src={objectUrl}
+        name={fileName}
+        theme="dark"
         aria-label={`${title} — ${fileName}`}
         style={{ display: 'block', width: '100%', height: '65vh' }}
       />
