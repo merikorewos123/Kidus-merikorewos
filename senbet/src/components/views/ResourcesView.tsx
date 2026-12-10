@@ -12,7 +12,7 @@ import {
   Video,
 } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
-import { apiFetch, getEntityDownloadUrl, uploadFileToStorage, validateUploadFile } from '../../utils/api';
+import { apiFetch, getEntityDownloadUrl, uploadOriginalAndTelegramSegments, validateUploadFile } from '../../utils/api';
 import {
   DIVISIONS,
   getDivisionLabel,
@@ -131,7 +131,7 @@ export function ResourcesView({ currentUser }: ResourcesViewProps) {
     setUploadStatus('ሙሉ ፋይሉን ወደ Google Drive እና Telegram በመጫን ላይ...');
 
     try {
-      const uploadedFile = await uploadFileToStorage(
+      const { splitWarning, telegramPartCount: _telegramPartCount, ...uploadedFile } = await uploadOriginalAndTelegramSegments(
         file,
         (percent, loaded, total, status) => {
           setUploadedBytes(loaded ?? Math.round((percent / 100) * file.size));
@@ -172,6 +172,7 @@ export function ResourcesView({ currentUser }: ResourcesViewProps) {
       } else {
         await loadResources();
       }
+      if (splitWarning) setError(splitWarning);
       setTitle('');
       setDescription('');
       setFile(null);
@@ -237,7 +238,7 @@ export function ResourcesView({ currentUser }: ResourcesViewProps) {
           <p className="mt-0.5 text-xs text-white/70">
             {currentUser.role === 'student'
               ? `ለ${getGradeLabel(currentUser.assignedGrade)} እና ለሁሉም ክፍሎች የተለቀቁ የትምህርት መርጃዎች`
-              : 'ሰነዶች እስከ 70 MB፣ ሚዲያ እስከ 250 MB በDrive (21 ቀን) እና በTelegram (ቋሚ) ይቀመጣሉ'}
+              : 'ዋናው ፋይል በGoogle Drive ቋሚ ይቀመጣል፤ ትልቅ PDF/Audio/Video በገጽ ወይም በጊዜ ተከፍለው ወደ Telegram ይላካሉ።'}
           </p>
         </div>
 
@@ -257,7 +258,7 @@ export function ResourcesView({ currentUser }: ResourcesViewProps) {
               PDF፣ Word/Excel/PPT/ምስሎች (እስከ 70 MB) ወይም Audio / Video (እስከ 250 MB) ፋይል ይምረጡ
             </p>
             <p className="mt-1 text-[11px] text-amber-200/80">
-              ከ18 MiB በላይ ፋይሎች በክፍሎች (≤18 MiB) ተከፋፍለው ወደ Drive (ለ21 ቀን) እና ወደ Telegram (ቋሚ) ይቀመጣሉ።
+              ዋናው ፋይል በGoogle Drive ቋሚ ይቀመጣል። ከ20 MiB በላይ PDF በገጽ፣ Audio/Video በጊዜ ይከፈላሉ፤ ሌሎች ትልቅ ቅርጸቶች Drive-only ይሆናሉ።
             </p>
           </div>
 

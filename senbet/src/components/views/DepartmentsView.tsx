@@ -16,7 +16,7 @@ import {
   Video,
 } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
-import { apiFetch, getEntityDownloadUrl, uploadFileToStorage, validateUploadFile, type FileEntityKind } from '../../utils/api';
+import { apiFetch, getEntityDownloadUrl, uploadOriginalAndTelegramSegments, validateUploadFile, type FileEntityKind } from '../../utils/api';
 import {
   DEFAULT_DEPARTMENTS,
   formatEthiopianDate,
@@ -245,7 +245,7 @@ export function DepartmentsView({ currentUser }: DepartmentsViewProps) {
     setMatUploadProgress(0);
     setMatUploadStatus('ፋይሉን ወደ Google Drive እና Telegram በመጫን ላይ...');
     try {
-      const uploadedFile = await uploadFileToStorage(
+      const { splitWarning, telegramPartCount: _telegramPartCount, ...uploadedFile } = await uploadOriginalAndTelegramSegments(
         matFile,
         (percent, _loaded, _total, status) => {
           setMatUploadProgress(Math.min(96, percent));
@@ -281,7 +281,7 @@ export function DepartmentsView({ currentUser }: DepartmentsViewProps) {
       setMatTitle('');
       setMatDesc('');
       setMatFile(null);
-      setStatusMsg('ፋይሉ ወደ የክፍሉ ግብአቶች ተልኳል።');
+      setStatusMsg(splitWarning || 'ፋይሉ ወደ የክፍሉ ግብአቶች ተልኳል።');
     } catch (err: any) {
       setErrorMsg(err.message);
     } finally {
@@ -318,11 +318,15 @@ export function DepartmentsView({ currentUser }: DepartmentsViewProps) {
     setSubmittingRep(true);
     setRepUploadProgress(null);
     try {
-      const uploadedFile = repPdf
-        ? await uploadFileToStorage(repPdf, setRepUploadProgress, {
+      const reportUpload = repPdf
+        ? await uploadOriginalAndTelegramSegments(repPdf, setRepUploadProgress, {
             deptId: currentUser.department || undefined,
             storageMode: 'both',
           })
+        : null;
+      const splitWarning = reportUpload?.splitWarning;
+      const uploadedFile = reportUpload
+        ? (({ splitWarning: _warning, telegramPartCount: _count, ...record }) => record)(reportUpload)
         : null;
       const res = await apiFetch<{ report?: DepartmentReport }>('/api/reports', {
         method: 'POST',
@@ -342,7 +346,7 @@ export function DepartmentsView({ currentUser }: DepartmentsViewProps) {
       setRepTitle('');
       setRepContent('');
       setRepPdf(null);
-      setStatusMsg('ሪፖርቱ ለሰንበት ትምህርት ቤቱ አስተዳደር ተልኳል።');
+      setStatusMsg(splitWarning || 'ሪፖርቱ ለሰንበት ትምህርት ቤቱ አስተዳደር ተልኳል።');
     } catch (err: any) {
       setErrorMsg(err.message);
     } finally {
@@ -760,7 +764,7 @@ export function DepartmentsView({ currentUser }: DepartmentsViewProps) {
                     currentDeptPerm.allowPpt && 'PPT',
                     currentDeptPerm.allowAudio && 'Audio',
                     currentDeptPerm.allowVideo && 'Video',
-                  ].filter(Boolean).join(' · ') : 'PDF'}) · ሰነዶች እስከ 70 MB፣ ሚዲያ እስከ 250 MB ይፈቀዳሉ።
+                  ].filter(Boolean).join(' · ') : 'PDF'}) · ሰነዶች እስከ 70 MB፣ ሚዲያ እስከ 250 MB ይፈቀዳሉ። ዋናው ፋይል በGoogle Drive ቋሚ ይቀመጣል፤ ትልቅ PDF/Audio/Video ብቻ በገጽ/ጊዜ ተከፍለው ወደ Telegram ይላካሉ።
                 </p>
               </div>
 
