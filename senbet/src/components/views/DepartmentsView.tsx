@@ -764,7 +764,7 @@ export function DepartmentsView({ currentUser }: DepartmentsViewProps) {
                     currentDeptPerm.allowPpt && 'PPT',
                     currentDeptPerm.allowAudio && 'Audio',
                     currentDeptPerm.allowVideo && 'Video',
-                  ].filter(Boolean).join(' · ') : 'PDF'}) · ሰነዶች እስከ 70 MB፣ ሚዲያ እስከ 250 MB ይፈቀዳሉ።
+                  ].filter(Boolean).join(' · ') : 'PDF'}) · ሰነዶች እስከ 70 MB፣ ሚዲያ እስከ 250 MB ይፈቀዳሉ። ዋናው ፋይል በGoogle Drive ቋሚ ይቀመጣል፤ ትልቅ PDF/Audio/Video ብቻ በገጽ/ጊዜ ተከፍለው ወደ Telegram ይላካሉ።
                 </p>
               </div>
 
