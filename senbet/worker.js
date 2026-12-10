@@ -913,26 +913,38 @@ async function sendTelegramBridgeNotification(env, text) {
   } catch {}
 }
 
-async function sendOtpEmail(env, { to, fullName, otpCode, traceId }) {
-  const resendKey = String(env.RESEND_API_KEY || "").trim();
-  if (resendKey) {
+async function sendOtpEmail(env, { to, fullName, otpCode, traceId, useResend = false }) {
+  // The head/admin account uses Resend exclusively. All other accounts use Google Apps Script MailApp.
+  if (useResend) {
+    const resendKey = String(env.RESEND_API_KEY || "").trim();
+    if (!resendKey) {
+      const message = "Resend API key is not configured for the administrator OTP.";
+      await logHealthEvent(env, { traceId, stage: "EMAIL_OTP", targetNode: "Resend API", message, statusCode: 503 });
+      return { ok: false, error: message };
+    }
     const fromEmail = String(env.RESEND_FROM_EMAIL || "SENBET Portal <onboarding@resend.dev>").trim();
-    const res = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${resendKey}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        from: fromEmail,
-        to: [to],
-        subject: "ደቂቀ መዊዕ ሰንበት ትምህርት ቤት - የይለፍ ቃል መቀየሪያ ኮድ (OTP)",
-        html: `<div style="font-family:sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;"><h2>የይለፍ ቃል መቀየሪያ ኮድ (OTP)</h2><p>ሰላም ${String(fullName).replace(/</g, "&lt;")}፣</p><p>የማረጋገጫ ኮድዎ (ከ10 ደቂቃ በኋላ ያልፋል)፦</p><div style="font-size:28px;font-weight:700;letter-spacing:6px;padding:12px;background:#f8fafc;text-align:center;border-radius:8px;">${otpCode}</div></div>`
-      })
-    });
-    if (res.ok) return { ok: true, provider: "resend" };
-    const errText = await res.text().catch(() => "");
-    await logHealthEvent(env, { traceId, stage: "EMAIL_OTP", targetNode: "Resend API", message: "Resend OTP email delivery failed", details: errText, statusCode: res.status });
+    try {
+      const res = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${resendKey}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          from: fromEmail,
+          to: [to],
+          subject: "ደቂቀ መዊዕ ሰንበት ትምህርት ቤት - የይለፍ ቃል መቀየሪያ ኮድ (OTP)",
+          html: `<div style="font-family:sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;"><h2>የይለፍ ቃል መቀየሪያ ኮድ (OTP)</h2><p>ሰላም ${String(fullName).replace(/</g, "&lt;")}፣</p><p>የማረጋገጫ ኮድዎ (ከ10 ደቂቃ በኋላ ያልፋል)፦</p><div style="font-size:28px;font-weight:700;letter-spacing:6px;padding:12px;background:#f8fafc;text-align:center;border-radius:8px;">${otpCode}</div></div>`
+        })
+      });
+      if (res.ok) return { ok: true, provider: "resend" };
+      const errText = await res.text().catch(() => "");
+      await logHealthEvent(env, { traceId, stage: "EMAIL_OTP", targetNode: "Resend API", message: "Resend OTP email delivery failed", details: errText, statusCode: res.status });
+      return { ok: false, error: "የAdmin OTP በResend መላክ አልተሳካም። Resend API እና Sender Domain ያረጋግጡ።" };
+    } catch (e) {
+      await logHealthEvent(env, { traceId, stage: "EMAIL_OTP", targetNode: "Resend API", message: String(e?.message || e), statusCode: 502 });
+      return { ok: false, error: "የAdmin OTP በResend መላክ አልተሳካም።" };
+    }
   }
 
-  // Fallback to MailApp across configured GAS OTP URL or Drive scripts
+  // Non-admin users use Google Apps Script MailApp only; never fall back to Resend.
   const candidates = [];
   const otpUrl = String(env.GAS_OTP_URL || "").trim();
   if (otpUrl) candidates.push({ driveId: "GAS_OTP", label: "Dedicated MailApp OTP", scriptUrl: otpUrl, hmacSecret: String(env.GAS_HMAC_SECRET || "").trim() });
@@ -954,7 +966,7 @@ async function sendOtpEmail(env, { to, fullName, otpCode, traceId }) {
       await logHealthEvent(env, { traceId, stage: "EMAIL_OTP", targetNode: cfg.driveId, message: String(e?.message || e), statusCode: 502 });
     }
   }
-  return { ok: false, error: "ችግሩ በEmail OTP መላኪያ (Resend API ወይም Google MailApp አገልግሎት አልተዋቀረም/ኮታ አልቋል) ላይ ነው።" };
+  return { ok: false, error: "የGoogle MailApp OTP መላኪያ አልተሳካም፤ GAS OTP URL፣ HMAC Secret እና MailApp quota ያረጋግጡ።" };
 }
 
 // ---------------- File Storage, Telegram Relay & Telegram-to-Drive Re-hydration ----------------
@@ -2007,7 +2019,8 @@ async function handler(request, env, ctx) {
       otpId, String(user.id), user.email, otpHash, Date.now() + 10 * 60 * 1000, Date.now()
     ]);
 
-    const delivery = await sendOtpEmail(env, { to: user.email, fullName: user.fullName, otpCode, traceId });
+    const isAdminOtp = String(user.role || "").toLowerCase() === "head";
+    const delivery = await sendOtpEmail(env, { to: user.email, fullName: user.fullName, otpCode, traceId, useResend: isAdminOtp });
     if (!delivery.ok) {
       return err(delivery.error, 502, buildFaultEnvelope(traceId, "EMAIL_OTP", "MailApp/Resend", delivery.error));
     }
