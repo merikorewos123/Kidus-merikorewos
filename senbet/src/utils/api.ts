@@ -160,7 +160,8 @@ export interface StoredFileUploadResult {
 export const SINGLE_UPLOAD_LIMIT = 18_874_368; // 18 MiB
 export const CHUNK_THRESHOLD = SINGLE_UPLOAD_LIMIT;
 export const DOC_LIMIT_BYTES = 70 * 1024 * 1024; // 70 MB
-export const MEDIA_LIMIT_BYTES = 250 * 1024 * 1024; // 250 MB
+export const MEDIA_LIMIT_BYTES = 250 * 1024 * 1024;
+const TELEGRAM_POLICY_MAX_BYTES = 20 * 1024 * 1024; // 250 MB
 
 export const FILE_LIMITS = {
   pdf: DOC_LIMIT_BYTES,
@@ -621,7 +622,7 @@ export async function uploadOriginalAndTelegramSegments(
   onProgress?: (percent: number, loadedBytes?: number, totalBytes?: number, status?: string) => void,
   options?: UploadStorageOptions
 ): Promise<SplitAwareUploadResult> {
-  if (file.size <= MAX_PART_BYTES) {
+  if (file.size <= TELEGRAM_POLICY_MAX_BYTES) {
     const stored = await uploadFileToStorage(file, onProgress, { ...options, storageMode: 'gdrive_perm' });
     return { ...stored, telegramPartCount: 0 };
   }
@@ -645,7 +646,7 @@ export async function uploadOriginalAndTelegramSegments(
     };
   }
 
-  let prepared;
+  let prepared: Awaited<ReturnType<typeof prepareUploadParts>>;
   try {
     prepared = await prepareUploadParts(file, (status, percent) => {
       onProgress?.(
