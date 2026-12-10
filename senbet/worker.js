@@ -1122,7 +1122,7 @@ async function mirrorDriveToTelegramChunked(env, uploadId, googleDriveFileId, dr
   const token = String(env.TELEGRAM_BOT_TOKEN || "").trim(), chatId = String(env.TELEGRAM_STORAGE_CHAT_ID || "").trim();
   if (!token || !chatId || !googleDriveFileId) return;
   try {
-    await ensureSchema();
+    await ensureSchema(env);
     // Always inspect the already-Drive-stored original before attempting Telegram.
     // Workers Free does not run FFmpeg/LibreOffice; never create misleading byte-split
     // "parts" for documents or media because those fragments are not independently usable.
