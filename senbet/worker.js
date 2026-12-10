@@ -1935,19 +1935,26 @@ async function handler(request, env, ctx) {
     if (newPassword.length < 12 || new TextEncoder().encode(newPassword).length > MAX_PASSWORD_UTF8_BYTES) {
       return err("New password must be at least 12 characters and no more than 512 bytes.", 400);
     }
-    // Search the primary TiDB records first, then legacy KV records as a recovery fallback.
-    // Migration may be marked complete even when an older administrator record was never copied.
+    // Ensure the initial catalog exists, then locate or safely create the administrator.
+    // This recovery is secret-gated and one-time; existing user records are preserved.
+    await ensureSeed(env);
     const users = await all(env, "users");
-    if (env.SENBET_DB) {
-      const legacyUsers = await listKvTable(env, "users");
-      const byId = new Map(users.map((u) => [String(u.id), u]));
-      for (const u of legacyUsers) if (u && u.id != null && !byId.has(String(u.id))) byId.set(String(u.id), u);
-      users.splice(0, users.length, ...byId.values());
+    let admin = users.find((u) => u && String(u.username || "").toLowerCase() === "admin");
+    if (!admin) {
+      const maxId = users.reduce((max, u) => Math.max(max, Number(u?.id) || 0), 0);
+      const seq = Number((await kvGet(env, "seq:users")) || 0);
+      const id = Math.max(maxId, seq) + 1;
+      admin = {
+        id, username: "admin", email: "admin@senbet.local",
+        fullName: "SENBET Administrator", role: "head", status: "ACTIVE",
+        mustChangePassword: true, tokenVersion: 1, age: 32,
+        educationLevel: "ዲግሪ", assignedGrade: null, department: null,
+        subject: null, phone: null, createdAt: now()
+      };
+      await kvPut(env, "seq:users", String(id));
     }
-    const headUsers = users.filter((u) => u && String(u.role || "").toLowerCase() === "head");
-    const admin = headUsers.find((u) => String(u.username || "").toLowerCase() === "admin")
-      || headUsers.find((u) => Number(u.id) === 1);
-    if (!admin) return err("No administrator account with the head role was found in TiDB or legacy KV. No account was changed.", 404);
+    admin.role = "head";
+    admin.status = "ACTIVE";
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const peppered = Boolean(env.PASSWORD_PEPPER);
     admin.passwordHash = await hashPassword(env, newPassword, salt, peppered);
