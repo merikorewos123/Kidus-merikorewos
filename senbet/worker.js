@@ -20,7 +20,7 @@ const PBKDF2_ITERATIONS = 100000;
 const MAX_PASSWORD_UTF8_BYTES = 512;
 const UPLOAD_CHUNK_SIZE = 18_874_368; // 72 * 256 KiB (< 20 MB Telegram getFile limit)
 const DRIVE_SINGLE_BASE64_LIMIT = 35_000_000;
-const TELEGRAM_CHUNK_BYTES = 18_000_000;
+const TELEGRAM_CHUNK_BYTES = 18_000_000; // legacy constant retained for backward compatibility\nconst TELEGRAM_MAX_FILE_BYTES = 20 * 1024 * 1024; // SENBET Free-tier Telegram mirroring policy
 const FILE_TTL_MS = 21 * 24 * 60 * 60 * 1000;
 const SHARD_SOFT_CAP_BYTES = Math.floor(4.5 * 1024 * 1024 * 1024); // 4.5 GiB (90% of 5 GiB Starter limit)
 const RESERVATION_LOCK_MS = 15 * 60 * 1000;
@@ -1121,41 +1121,62 @@ async function trashGoogleDriveFile(env, row) {
 async function mirrorDriveToTelegramChunked(env, uploadId, googleDriveFileId, driveId, fileName, mimeType) {
   const token = String(env.TELEGRAM_BOT_TOKEN || "").trim(), chatId = String(env.TELEGRAM_STORAGE_CHAT_ID || "").trim();
   if (!token || !chatId || !googleDriveFileId) return;
-  const driveCfg = getDriveConfigForId(env, driveId);
   try {
-    await ensureSchema(env);
-    // Try Apps Script direct Drive-to-Telegram relay first for speed (<=50MB)
+    await ensureSchema();
+    // Always inspect the already-Drive-stored original before attempting Telegram.
+    // Workers Free does not run FFmpeg/LibreOffice; never create misleading byte-split
+    // "parts" for documents or media because those fragments are not independently usable.
+    const bytes = await driveChunkBytes(env, googleDriveFileId, isPdfMimeOrName(fileName, mimeType), driveId);
+    const safe = preserveFileName(fileName);
+    if (bytes.byteLength > TELEGRAM_MAX_FILE_BYTES) {
+      const extension = String(fileName || "").split(".").pop().toLowerCase();
+      const image = /^(png|jpe?g|gif|webp|svg|bmp|tiff?)$/.test(extension) || String(mimeType || "").startsWith("image/");
+      const reason = image
+        ? "Image exceeds the 20 MiB Telegram policy limit; original retained in Google Drive only."
+        : "File exceeds the 20 MiB Telegram policy limit. Page/time-based splitting is unavailable on Workers Free; original retained in Google Drive only.";
+      const key = "upload:" + uploadId, raw = await kvGet(env, key);
+      const stage = parsePayload(raw);
+      if (stage) {
+        stage.telegramStatus = "skipped_size_limit";
+        stage.telegramStatusMessage = reason;
+        stage.telegramPartCount = 0;
+        stage.telegramParts = [];
+        stage.telegramFileIds = [];
+        await kvPut(env, key, JSON.stringify(stage), { expirationTtl: 86400 });
+      }
+      for (const table of ["resources", "materials", "reports"]) {
+        const rows = await all(env, table), row = rows.find((item) => item.uploadId === uploadId);
+        if (row) {
+          row.telegramParts = [];
+          row.telegramFileIds = [];
+          row.telegramPermanent = false;
+          row.telegramStatus = "skipped_size_limit";
+          row.telegramStatusMessage = reason;
+          await put(env, table, row);
+        }
+      }
+      await logHealthEvent(env, { traceId: makeTraceId(), stage: "TELEGRAM_POLICY", targetNode: driveId || "Telegram", message: reason, details: "Original Google Drive upload is preserved; Telegram mirroring was intentionally skipped.", statusCode: 200 });
+      return;
+    }
+
+    // Use Apps Script relay only after confirming the original is within our 20 MiB policy.
+    const driveCfg = getDriveConfigForId(env, driveId);
     if (driveCfg) {
       try {
         const relay = await callDriveScript(env, driveCfg, { action: "relayToTelegram", fileId: googleDriveFileId, botToken: token, chatId, fileName });
         if (relay?.ok && relay.telegramFileId) {
-          const partsList = [{ partIndex: 0, partLabel: fileName, partFilename: fileName, telegramFileId: relay.telegramFileId }];
+          const partsList = [{ partIndex: 0, partLabel: safe, partFilename: safe, telegramFileId: relay.telegramFileId }];
           await persistTelegramPartsOnStageAndRecords(env, uploadId, partsList);
           return;
         }
       } catch {}
     }
 
-    const bytes = await driveChunkBytes(env, googleDriveFileId, isPdfMimeOrName(fileName, mimeType), driveId);
-    const partsList = [];
-    const safe = preserveFileName(fileName);
-    if (bytes.byteLength <= TELEGRAM_CHUNK_BYTES) {
-      const tgId = await telegramStoreChunk(env, { blob: new Blob([bytes], { type: mimeType }), fileName: safe, mimeType });
-      partsList.push({ partIndex: 0, partLabel: safe, partFilename: safe, telegramFileId: tgId });
-    } else {
-      let idx = 0;
-      for (let off = 0; off < bytes.byteLength; off += TELEGRAM_CHUNK_BYTES) {
-        const slice = bytes.subarray(off, Math.min(bytes.byteLength, off + TELEGRAM_CHUNK_BYTES));
-        const partName = `${safe}.part-${String(idx + 1).padStart(3, "0")}`;
-        const tgId = await telegramStoreChunk(env, { blob: new Blob([slice], { type: mimeType }), fileName: partName, mimeType });
-        partsList.push({ partIndex: idx, partLabel: `Part ${idx + 1}`, partFilename: partName, telegramFileId: tgId });
-        idx++;
-        await new Promise((r) => setTimeout(r, 1050)); // respect Telegram 1 msg/sec rate limit
-      }
-    }
-    await persistTelegramPartsOnStageAndRecords(env, uploadId, partsList);
+    const tgId = await telegramStoreChunk(env, { blob: new Blob([bytes], { type: mimeType || "application/octet-stream" }), fileName: safe, mimeType });
+    await persistTelegramPartsOnStageAndRecords(env, uploadId, [{ partIndex: 0, partLabel: safe, partFilename: safe, telegramFileId: tgId }]);
   } catch (error) {
-    await logHealthEvent(env, { traceId: makeTraceId(), stage: "TELEGRAM_API", targetNode: driveId || "Telegram", message: "Drive -> Telegram relay failed", details: String(error?.message || error), statusCode: 502 });
+    // Telegram is secondary storage: errors must never roll back or invalidate the Drive original.
+    await logHealthEvent(env, { traceId: makeTraceId(), stage: "TELEGRAM_API", targetNode: driveId || "Telegram", message: "Drive -> Telegram relay failed; original remains in Google Drive", details: String(error?.message || error), statusCode: 502 });
   }
 }
 
