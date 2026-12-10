@@ -1208,6 +1208,10 @@ async function persistTelegramPartsOnStageAndRecords(env, uploadId, partsList) {
     stage.telegramParts = partsList;
     stage.telegramPartCount = partsList.length;
     stage.telegramFileIds = tgIds;
+    stage.telegramPermanent = tgPermanent;
+    stage.telegramStorageStatus = "stored";
+    stage.telegramSkippedReason = null;
+    stage.telegramSkippedAt = null;
     await kvPut(env, key, JSON.stringify(stage), { expirationTtl: 86400 });
   }
   for (const table of ["resources", "materials", "reports"]) {
@@ -1216,6 +1220,9 @@ async function persistTelegramPartsOnStageAndRecords(env, uploadId, partsList) {
       row.telegramParts = partsList;
       row.telegramFileIds = tgIds;
       row.telegramPermanent = tgPermanent;
+      row.telegramStorageStatus = "stored";
+      row.telegramSkippedReason = null;
+      row.telegramSkippedAt = null;
       await put(env, table, row);
     }
   }
