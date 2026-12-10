@@ -20,7 +20,8 @@ const PBKDF2_ITERATIONS = 100000;
 const MAX_PASSWORD_UTF8_BYTES = 512;
 const UPLOAD_CHUNK_SIZE = 18_874_368; // 72 * 256 KiB (< 20 MB Telegram getFile limit)
 const DRIVE_SINGLE_BASE64_LIMIT = 35_000_000;
-const TELEGRAM_CHUNK_BYTES = 18_000_000; // legacy constant retained for backward compatibility\nconst TELEGRAM_MAX_FILE_BYTES = 20 * 1024 * 1024; // SENBET Free-tier Telegram mirroring policy
+const TELEGRAM_CHUNK_BYTES = 18_000_000; // legacy constant retained for backward compatibility
+const TELEGRAM_MAX_FILE_BYTES = 20 * 1024 * 1024; // SENBET Free-tier Telegram mirroring policy
 const FILE_TTL_MS = 21 * 24 * 60 * 60 * 1000;
 const SHARD_SOFT_CAP_BYTES = Math.floor(4.5 * 1024 * 1024 * 1024); // 4.5 GiB (90% of 5 GiB Starter limit)
 const RESERVATION_LOCK_MS = 15 * 60 * 1000;
