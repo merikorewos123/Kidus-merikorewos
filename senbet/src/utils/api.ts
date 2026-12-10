@@ -161,7 +161,7 @@ export const SINGLE_UPLOAD_LIMIT = 18_874_368; // 18 MiB
 export const CHUNK_THRESHOLD = SINGLE_UPLOAD_LIMIT;
 export const DOC_LIMIT_BYTES = 70 * 1024 * 1024; // 70 MB
 export const MEDIA_LIMIT_BYTES = 250 * 1024 * 1024;
-const TELEGRAM_POLICY_MAX_BYTES = 20 * 1024 * 1024; // 250 MB
+const TELEGRAM_POLICY_MAX_BYTES = 20 * 1024 * 1024; // Telegram relay policy: 20 MiB
 
 export const FILE_LIMITS = {
   pdf: DOC_LIMIT_BYTES,

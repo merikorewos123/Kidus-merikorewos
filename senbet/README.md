@@ -26,3 +26,11 @@ View your app in AI Studio: https://ai.studio/apps/451e2684-9c31-438e-9c1f-8996e
 - Google Drive upload/registration completes first. The browser then calls `POST /api/files/relay` as a separate request, so Telegram relay receives a fresh Workers subrequest budget.
 - The relay endpoint verifies the authenticated upload owner and upload stage, then makes one Worker-to-Apps-Script call for the Drive-to-Telegram relay. Telegram status is stored on the upload stage; a relay failure does not undo the Drive upload.
 - Files larger than 20 MiB are not relayed. Both the Worker and `Code.gs` enforce the 20 MiB limit using the actual recorded/Drive file size. Segmented uploads continue to use the separate Telegram-part endpoint.
+
+
+### Apps Script Telegram relay configuration
+
+- Keep `TELEGRAM_BOT_TOKEN` and `TELEGRAM_STORAGE_CHAT_ID` as Cloudflare Worker secrets. The browser never receives either value; the Worker passes them only in its server-to-server, optionally HMAC-signed request to Apps Script.
+- Configure `GAS_HMAC_SECRET` as the same secret in Cloudflare Worker secrets and Apps Script Script Properties to authenticate Apps Script requests and enable replay protection.
+- Apps Script relay accepts only files inside the configured SENBET Drive upload folder and no larger than 20 MiB. It refuses empty files and leaves the Drive original untouched if Telegram fails.
+- GitHub does not automatically publish changes to the Apps Script deployment. After merging, copy `senbet/Code.gs` into the existing Apps Script project, save, then deploy a new web-app version. Keep the existing Drive folder ID and deployment URL.

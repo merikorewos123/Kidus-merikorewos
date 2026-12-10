@@ -5,7 +5,7 @@
  *   (Configure Script Property: GAS_HMAC_SECRET)
  * - Resumable Upload URL generation inside Senbet_Temp_3Weeks/{deptId}/{grade}/
  * - Base64 small-file upload & file status inspection / trashing
- * - Drive-to-Telegram server-side relay (<= 50 MB)
+ * - Drive-to-Telegram server-side relay (<= 20 MiB; original always remains in Drive)
  * - StorageQuota + MailApp.getRemainingDailyQuota() diagnostics
  * - MailApp-only Email OTP delivery (no Gmail inbox scope) with header & HTML sanitization
  * - 21-day expiration cleanup via DriveApp.continueFileIterator within the 6-minute execution limit
@@ -15,12 +15,13 @@
  *   https://www.googleapis.com/auth/script.external_request
  *   https://www.googleapis.com/auth/script.send_mail
  */
-const UPLOAD_FOLDER_ID = '1aKs4RBZXbibeaVinx-0zMkCXaM8o5zqb';
+const UPLOAD_FOLDER_ID = '1tQJ2XyHdpOTmMJDqKEteH8L4ls9OesAo';
 const EXPIRATION_DAYS = 21;
 const SAFETY_BUFFER_BYTES = 250 * 1024 * 1024;
 const HMAC_MAX_SKEW_MS = 180 * 1000;
 const EXECUTION_BUDGET_MS = 280 * 1000;
 const CONTINUATION_PROP_KEY = 'SENBET_CLEANUP_CONTINUATION_TOKEN';
+const TELEGRAM_RELAY_MAX_BYTES = 20 * 1024 * 1024;
 
 function verifySignedPostRequest(payload) {
   var secret = PropertiesService.getScriptProperties().getProperty('GAS_HMAC_SECRET');
@@ -355,38 +356,79 @@ function sendOtpEmail(payload) {
 }
 
 function relayDriveFileToTelegram(payload) {
-  var fileId = String(payload.fileId || '').trim();
-  var botToken = String(payload.botToken || '').trim();
-  var chatId = String(payload.chatId || '').trim();
-  var partName = safeFileName(payload.fileName || 'part.bin');
+  var fileId = String(payload && payload.fileId || '').trim();
+  // This endpoint is called server-to-server by the Cloudflare Worker.
+  // Never pass Telegram credentials from browser code.
+  var botToken = String(payload && payload.botToken || '').trim();
+  var chatId = String(payload && payload.chatId || '').trim();
+  var partName = safeFileName(payload && payload.fileName || 'file.bin');
+
   if (!fileId || !botToken || !chatId) {
     return { ok: false, error: 'fileId, botToken, and chatId are required for Telegram relay.' };
   }
+  // Telegram bot tokens have the form numeric-id:secret. Validate before building the URL.
+  if (!/^\d{5,}:[A-Za-z0-9_-]{20,}$/.test(botToken)) {
+    return { ok: false, error: 'Telegram bot token format is invalid.' };
+  }
+  if (chatId.length > 128 || /[\r\n\0]/.test(chatId)) {
+    return { ok: false, error: 'Telegram chat ID is invalid.' };
+  }
+
   var file = DriveApp.getFileById(fileId);
   if (file.isTrashed()) {
     return { ok: false, error: 'Drive file is trashed.' };
   }
-  var size = Number(file.getSize() || 0);
-  // Telegram Bot API getFile download limit: keep the relay at or below 20 MiB.
-  // Check the actual Drive file size here as well as in the Worker.
-  if (size > 20 * 1024 * 1024) {
-    return { ok: false, error: 'File exceeds Telegram 20 MiB relay limit; original remains in Google Drive.' };
+  // Only relay files stored inside the configured SENBET upload folder.
+  if (!isDescendantOfUploadFolder(file, getUploadFolderId())) {
+    return { ok: false, error: 'Refusing to relay a file outside the configured SENBET upload folder.' };
   }
+
+  var size = Number(file.getSize() || 0);
+  if (size <= 0) {
+    return { ok: false, error: 'Drive file is empty.' };
+  }
+  if (size > TELEGRAM_RELAY_MAX_BYTES) {
+    return {
+      ok: false,
+      error: 'File exceeds Telegram 20 MiB relay limit; original remains in Google Drive.',
+      size: size,
+      maxBytes: TELEGRAM_RELAY_MAX_BYTES
+    };
+  }
+
   var blob = file.getBlob().setName(partName);
-  var endpoint = 'https://api.telegram.org/bot' + encodeURIComponent(botToken) + '/sendDocument';
+  if (blob.getBytes().length > TELEGRAM_RELAY_MAX_BYTES) {
+    return {
+      ok: false,
+      error: 'File exceeds Telegram 20 MiB relay limit after reading; original remains in Google Drive.',
+      maxBytes: TELEGRAM_RELAY_MAX_BYTES
+    };
+  }
+
+  var endpoint = 'https://api.telegram.org/bot' + botToken + '/sendDocument';
   var res = UrlFetchApp.fetch(endpoint, {
     method: 'post',
     payload: {
       chat_id: chatId,
-      caption: partName,
+      caption: partName.slice(0, 1024),
       document: blob
     },
     muteHttpExceptions: true
   });
-  var data = JSON.parse(res.getContentText() || '{}');
-  if (!data || !data.ok || !data.result) {
-    return { ok: false, error: (data && data.description) || ('Telegram relay HTTP ' + res.getResponseCode()) };
+
+  var data = null;
+  try {
+    data = JSON.parse(res.getContentText() || '{}');
+  } catch (_) {
+    return { ok: false, error: 'Telegram returned an invalid response (HTTP ' + res.getResponseCode() + ').' };
   }
+  if (!data || !data.ok || !data.result) {
+    return {
+      ok: false,
+      error: (data && data.description) || ('Telegram relay HTTP ' + res.getResponseCode())
+    };
+  }
+
   var tgId =
     (data.result.document && data.result.document.file_id) ||
     (data.result.video && data.result.video.file_id) ||
@@ -394,9 +436,12 @@ function relayDriveFileToTelegram(payload) {
     (data.result.voice && data.result.voice.file_id) ||
     (data.result.animation && data.result.animation.file_id) ||
     null;
-  return { ok: Boolean(tgId), telegramFileId: tgId };
-}
 
+  if (!tgId) {
+    return { ok: false, error: 'Telegram accepted the request but returned no file ID.' };
+  }
+  return { ok: true, telegramFileId: tgId, size: size };
+}
 function getOrCreateChildFolder(parentFolder, name) {
   var safeFolder = String(name || 'general').replace(/[\\/:"*?<>|]/g, '_').slice(0, 60) || 'general';
   var iter = parentFolder.getFoldersByName(safeFolder);
